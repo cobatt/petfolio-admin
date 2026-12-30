@@ -235,6 +235,10 @@ tr:hover td { background: #FAFAF7; }
       <span class="nav-icon">📷</span> 바코드
       <span class="nav-badge" id="nav-barcode-count">—</span>
     </button>
+    <button class="nav-item" onclick="showPage('requests')">
+      <span class="nav-icon">📮</span> 등록 요청
+      <span class="nav-badge" id="nav-requests-count">—</span>
+    </button>
     <button class="nav-item" onclick="showPage('brands')">
       <span class="nav-icon">🏷</span> 브랜드 관리
     </button>
@@ -468,6 +472,19 @@ tr:hover td { background: #FAFAF7; }
       </div>
       <div id="foods-pagination"></div>
     </div>
+  </div>
+
+  <!-- ══ 등록 요청 ══ -->
+  <div class="page" id="page-requests">
+    <div class="page-header" style="display:flex;justify-content:space-between;align-items:flex-end">
+      <div>
+        <div class="page-title">등록 요청</div>
+        <div class="page-sub">우리 DB에 없는 상품이에요. 사진에서 읽은 초안을 확인하고 승인하면 앱에 나와요.</div>
+      </div>
+      <button class="btn btn-green" onclick="openRequestNew()">+ 사진으로 상품 등록</button>
+    </div>
+    <div id="rq-tabs" style="display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap"></div>
+    <div class="card"><div id="rq-list" style="padding:4px 16px"></div></div>
   </div>
 
   <!-- ══ 바코드 ══ -->
@@ -1156,7 +1173,7 @@ function showPage(name) {
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
   document.getElementById('page-' + name).classList.add('active');
-  const pages = ['dashboard','foods','barcode','brands','users','pets-admin','ingredients','groups'];
+  const pages = ['dashboard','foods','barcode','requests','brands','users','pets-admin','ingredients','groups'];
   const idx = pages.indexOf(name);
   if (idx >= 0) document.querySelectorAll('.nav-item')[idx].classList.add('active');
 
@@ -1164,6 +1181,7 @@ function showPage(name) {
     loadFoods(foodsPage);
   }
   if (name === 'barcode') { loadBarcodeStats(); loadMatchedFoods(); loadUnmatchedFoods(); }
+  if (name === 'requests') loadRequests();
   if (name === 'brands') {
     if (allBrands.length === 0) loadBrands();
     else { filterBrands(); renderBrandPreview(); renderBrandStats(); }
@@ -1891,6 +1909,7 @@ document.getElementById('match-modal').addEventListener('click', e => {
 // ── 초기화 ───────────────────────────────────────────────────
 checkApi();
 loadDashboard();
+window.addEventListener('load', () => loadRequests());      // 확인할 요청 개수를 메뉴에
 setInterval(checkApi, 30000);
 setInterval(loadDashboard, 60000);
 </script>
@@ -2058,6 +2077,68 @@ setInterval(loadDashboard, 60000);
       <button class="btn btn-outline" onclick="closeLabelModal()">취소</button>
       <button class="btn btn-outline" onclick="previewLabel()">미리 보기</button>
       <button class="btn btn-green" id="lb-save" onclick="saveLabel()" disabled>저장</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── 등록 요청: 사진 올리기 ── -->
+<div class="modal-overlay" id="rq-new-modal">
+  <div class="modal" style="width:min(520px,94vw)">
+    <div class="modal-title">📷 사진으로 상품 등록</div>
+    <div class="modal-label">앞면 사진</div>
+    <input type="file" class="modal-input" id="rn-front" accept="image/jpeg,image/png,image/webp">
+    <div class="modal-label">라벨 사진 (원재료와 성분량이 보이게, 3장까지)</div>
+    <input type="file" class="modal-input" id="rn-labels" accept="image/jpeg,image/png,image/webp" multiple>
+    <div class="modal-label">바코드 (선택)</div>
+    <input class="modal-input" id="rn-barcode" maxlength="14" placeholder="숫자만" style="font-family:'Courier New',monospace">
+    <div class="modal-label">상품명 (선택)</div>
+    <input class="modal-input" id="rn-name" maxlength="100" placeholder="사진에서 읽으니 비워 둬도 돼요">
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeRequestNew()">취소</button>
+      <button class="btn btn-green" id="rn-save" onclick="saveRequestNew()">올리기</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── 등록 요청: 확인 ── -->
+<div class="modal-overlay" id="rq-modal">
+  <div class="modal" style="width:min(1180px,96vw)">
+    <div class="modal-title" id="rq-title">등록 요청 확인</div>
+    <div style="display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:18px">
+      <div>
+        <div id="rq-photos" style="display:flex;flex-direction:column;gap:10px;max-height:66vh;overflow-y:auto"></div>
+        <label class="btn-sm btn-outline" style="display:inline-block;margin-top:8px;cursor:pointer">+ 라벨 사진 추가
+          <input type="file" accept="image/jpeg,image/png,image/webp" multiple style="display:none" onchange="addRequestPhotos(this)">
+        </label>
+      </div>
+      <div style="max-height:72vh;overflow-y:auto;padding-right:6px">
+        <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
+          <button class="btn btn-green" id="rq-read" onclick="readRequest()">✨ 사진 읽기</button>
+          <span id="rq-read-info" style="font-size:11px;color:#6B7570;line-height:1.5"></span>
+        </div>
+        <div id="rq-notes" style="display:none;font-size:12px;background:#FFF7E6;border:1px solid #F0D9A8;border-radius:8px;padding:8px 10px;margin-bottom:8px;line-height:1.6"></div>
+        <div class="modal-label">상품명 (용량 빼고)</div>
+        <input class="modal-input" id="rq-name" oninput="requestChanged()">
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
+          <div><div class="modal-label">용량</div><input class="modal-input" id="rq-size" placeholder="예) 1.5kg"></div>
+          <div><div class="modal-label">브랜드</div><input class="modal-input" id="rq-brand" list="rq-brands"><datalist id="rq-brands"></datalist></div>
+          <div><div class="modal-label">대상</div><select class="modal-input" id="rq-species" onchange="requestChanged()"><option value="">골라 주세요</option><option value="dog">강아지</option><option value="cat">고양이</option><option value="both">공통</option></select></div>
+          <div><div class="modal-label">구분</div><select class="modal-input" id="rq-category" onchange="fillRequestSubs('')"><option value="">골라 주세요</option><option>사료</option><option>간식</option></select></div>
+          <div><div class="modal-label">분류</div><select class="modal-input" id="rq-sub"></select></div>
+          <div><div class="modal-label">연령</div><select class="modal-input" id="rq-age"><option value="all">전체</option><option value="puppy">퍼피·키튼</option><option value="adult">어덜트</option><option value="senior">시니어</option></select></div>
+        </div>
+        <div class="modal-label">원재료 (라벨 글 그대로)</div>
+        <textarea class="modal-input" id="rq-ingredients" rows="6" style="resize:vertical" oninput="requestChanged()"></textarea>
+        <div class="modal-label">영양 성분</div>
+        <textarea class="modal-input" id="rq-nutrition" rows="2" style="resize:vertical" oninput="requestChanged()"></textarea>
+        <label style="font-size:12px;display:flex;gap:6px;align-items:center;margin-bottom:8px"><input type="checkbox" id="rq-photo"> 앞면 사진을 상품 이미지로 쓰기</label>
+        <div id="rq-check" style="font-size:12px;line-height:1.7"></div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeRequest()">닫기</button>
+      <button class="btn btn-red" onclick="rejectRequest()">반려</button>
+      <button class="btn btn-green" id="rq-approve" onclick="approveRequest('new')">새 상품으로 등록</button>
     </div>
   </div>
 </div>
@@ -2615,6 +2696,229 @@ async function openFoodDetail(foodId) {
     if (allBrands.length === 0) loadBrands();
   } catch { toast('상품 정보를 불러올 수 없어요', 'red'); }
 }
+// ── 등록 요청 ────────────────────────────────────────────────
+const RQ_SUBS = {
+  사료: ['건식사료','소프트사료','습식사료','에어동결','자연식','전연령','주식캔','처방식','파우치'],
+  간식: ['간식캔','간식파우치','덴탈껌','동결건조','사사미육포','소시지','수제간식','스낵','영양기능','저키','캔파우치','통살소시지'],
+};
+const rqEl = id => document.getElementById('rq-' + id);
+let _rqTab = 'pending', _rqItems = [], _rq = null, _rqCanRead = false, _rqRaw = [], _rqRawId = null, _rqTimer = null, _rqSeq = 0;
+
+async function loadRequests() {
+  const list = rqEl('list'), tab = _rqTab;
+  try {
+    const status = ['done', 'rejected'].includes(tab) ? tab : 'pending';
+    const r = await fetch(`${API}/admin/requests?status=${status}`);
+    if (!r.ok) { list.innerHTML = `<div style="padding:30px;text-align:center;color:#6B7570">${esc(await errText(r, '불러오기 실패'))}</div>`; return; }
+    const d = await r.json();
+    _rqCanRead = d.can_read;
+    const asked = d.items.filter(x => x.users || x.name || x.photos.length), scanned = d.items.filter(x => !asked.includes(x));
+    if (status === 'pending') document.getElementById('nav-requests-count').textContent = asked.length;
+    const tabs = [['pending', '확인할 요청', status === 'pending' ? asked.length : null], ['scanned', '찍기만 한 바코드', status === 'pending' ? scanned.length : null],
+                  ['review', '회원이 연결한 바코드', d.barcode_review], ['done', '등록 완료', d.counts.done || 0], ['rejected', '반려', d.counts.rejected || 0]];
+    rqEl('tabs').innerHTML = tabs.map(([k, t, n]) => `<button class="btn ${k === tab ? 'btn-green' : 'btn-outline'}" onclick="_rqTab='${k}';loadRequests()">${t}${n == null ? '' : ' ' + n}</button>`).join('');
+    if (tab === 'review') { await loadBarcodeReview(); return; }
+    _rqItems = tab === 'scanned' ? scanned : tab === 'pending' ? asked : d.items;
+    list.innerHTML = _rqItems.map(x => {
+      const front = x.photos.find(p => p.kind === 'front') || x.photos[0];
+      const act = tab === 'pending' ? `<button class="btn-sm btn-green" onclick="openRequest(${jsArg(x.id)})">확인하기</button>`
+        : tab === 'scanned' ? `<button class="btn-sm btn-outline" onclick="openRequestNew(${jsArg(x.barcode)})">사진 올리기</button>`
+        : x.food_id ? `<button class="btn-sm btn-outline" onclick="showPage('foods');openFoodDetail(${jsArg(x.food_id)})">상품 보기</button>` : '';
+      return `<div style="display:flex;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid #EBF2EE">
+        <div style="width:52px;height:52px;border-radius:8px;background:#EBF2EE;overflow:hidden;flex-shrink:0;display:flex;align-items:center;justify-content:center">${front ? `<img src="${esc(front.url)}" style="width:100%;height:100%;object-fit:cover">` : '📦'}</div>
+        <div style="flex:1;min-width:0">
+          <div class="food-name">${esc(x.draft?.name || x.name || '이름 모름')} ${x.draft ? '<span class="badge badge-green">초안 있음</span>' : ''}</div>
+          <div style="font-size:12px;color:#6B7570">${x.barcode ? `<span class="barcode-mono">${esc(x.barcode)}</span> · ` : ''}요청 ${x.users}명 · 찍은 횟수 ${x.scan_count} · 사진 ${x.photos.length}장${x.reject_reason ? ` · 반려: ${esc(x.reject_reason)}` : ''}</div>
+        </div>${act}</div>`;
+    }).join('') || '<div style="padding:30px;text-align:center;color:#9CA8A1">아직 없어요</div>';
+  } catch { toast('오류 발생', 'red'); }
+}
+
+async function loadBarcodeReview() {
+  const items = (await (await fetch(`${API}/admin/barcodes/review`)).json()).items;
+  rqEl('list').innerHTML = '<div style="font-size:12px;color:#6B7570;padding:10px 0;line-height:1.6">사람이 확인하지 않은 연결이에요. 틀린 연결은 다른 상품의 알레르기 정보를 보여 주니 풀어 주세요.</div>' + (items.map(x => `
+    <div style="display:flex;gap:12px;align-items:center;padding:10px 0;border-top:1px solid #EBF2EE">
+      <span class="badge ${x.matched_by === 'naver' ? 'badge-amber' : 'badge-gray'}">${x.matched_by === 'naver' ? '예전 자동 연결' : '회원이 고름'}</span>
+      <span class="barcode-mono">${esc(x.barcode)}</span>
+      <a href="#" style="flex:1;color:#1A1F1C" onclick="openFoodDetail(${jsArg(x.food_id)});return false">${esc(x.name)}</a>
+      <button class="btn-sm btn-green" onclick="reviewBarcode(${jsArg(x.barcode)},true)">맞아요</button>
+      <button class="btn-sm btn-red" onclick="reviewBarcode(${jsArg(x.barcode)},false)">틀려요</button>
+    </div>`).join('') || '<div style="padding:20px;text-align:center;color:#9CA8A1">확인할 바코드가 없어요</div>');
+}
+
+async function reviewBarcode(code, ok) {
+  if (!ok && !confirm(`바코드 ${code} 연결을 풀까요?`)) return;
+  try {
+    const r = ok ? await fetch(`${API}/admin/barcodes/${encodeURIComponent(code)}/confirm`, { method: 'POST' })
+                 : await fetch(`${API}/foods/barcode/${encodeURIComponent(code)}`, { method: 'DELETE' });
+    if (!r.ok) { toast(await errText(r, '실패'), 'red'); return; }
+    toast(ok ? '확인했어요 ✓' : '연결을 풀었어요');
+    loadRequests();
+  } catch { toast('오류 발생', 'red'); }
+}
+
+function openRequestNew(barcode = '') {
+  ['front', 'labels', 'name'].forEach(k => { document.getElementById('rn-' + k).value = ''; });
+  document.getElementById('rn-barcode').value = barcode;
+  document.getElementById('rq-new-modal').classList.add('open');
+}
+function closeRequestNew() { document.getElementById('rq-new-modal').classList.remove('open'); }
+
+async function saveRequestNew() {
+  const v = k => document.getElementById('rn-' + k), fd = new FormData();
+  if (v('front').files[0]) fd.append('front', v('front').files[0]);
+  [...v('labels').files].forEach(f => fd.append('labels', f));
+  fd.append('barcode', v('barcode').value.trim()); fd.append('name', v('name').value.trim());
+  const btn = v('save'); btn.disabled = true; btn.textContent = '올리는 중...';
+  try {
+    const r = await fetch(`${API}/admin/requests`, { method: 'POST', body: fd });
+    if (!r.ok) { toast(await errText(r, '올리기 실패'), 'red'); return; }
+    const x = await r.json();
+    closeRequestNew(); _rqTab = 'pending'; await loadRequests(); openRequest(x.id);
+  } catch { toast('오류 발생', 'red'); }
+  finally { btn.disabled = false; btn.textContent = '올리기'; }
+}
+
+function openRequest(id) {
+  const x = _rqItems.find(i => i.id === id);
+  if (!x) return;
+  _rq = x; _rqRawId = null;
+  rqEl('title').textContent = `등록 요청 확인${x.barcode ? ' · ' + x.barcode : ''}`;
+  rqEl('brands').innerHTML = allBrands.map(b => `<option value="${esc(b.name)}">`).join('');
+  if (!allBrands.length) loadBrands().then(() => { rqEl('brands').innerHTML = allBrands.map(b => `<option value="${esc(b.name)}">`).join(''); });
+  rqEl('photo').checked = false;
+  fillRequest(x);
+  document.getElementById('rq-modal').classList.add('open');
+}
+function closeRequest() { document.getElementById('rq-modal').classList.remove('open'); clearTimeout(_rqTimer); _rqSeq++; _rq = null; }
+
+function fillRequestSubs(value) {
+  rqEl('sub').innerHTML = '<option value="">모름</option>' + (RQ_SUBS[rqEl('category').value] || []).map(x => `<option>${x}</option>`).join('');
+  rqEl('sub').value = value || '';
+}
+
+function fillRequest(x) {
+  const d = x.draft || {};
+  rqEl('photos').innerHTML = x.photos.map(p => `<div><div style="font-size:11px;color:#6B7570;margin-bottom:3px">${p.kind === 'front' ? '앞면' : '라벨'} (누르면 크게)</div><a href="${esc(p.url)}" target="_blank" rel="noopener"><img src="${esc(p.url)}" style="width:100%;border-radius:10px;border:1px solid #EBF2EE"></a></div>`).join('') || '<div style="padding:40px;text-align:center;color:#9CA8A1;background:#FAFAF7;border-radius:10px">사진이 없어요</div>';
+  rqEl('name').value = d.name || x.name || ''; rqEl('size').value = d.size || ''; rqEl('brand').value = d.brand || '';
+  rqEl('species').value = d.species || ''; rqEl('category').value = d.category || ''; fillRequestSubs(d.sub_category);
+  rqEl('age').value = d.age || 'all'; rqEl('ingredients').value = d.ingredients || ''; rqEl('nutrition').value = d.nutrition || '';
+  const notes = [d.notes, d.barcode && x.barcode && d.barcode.replace(/\D/g, '') !== x.barcode ? `사진의 바코드(${d.barcode})가 요청한 바코드(${x.barcode})와 달라요.` : ''].filter(Boolean);
+  rqEl('notes').style.display = notes.length ? 'block' : 'none';
+  rqEl('notes').textContent = notes.length ? '⚠️ ' + notes.join(' ') : '';
+  rqEl('read').disabled = !_rqCanRead || !x.photos.length;
+  rqEl('read').textContent = x.draft ? '✨ 다시 읽기' : '✨ 사진 읽기';
+  rqEl('read-info').textContent = !_rqCanRead ? '사진 읽기 키가 없어요. 사진을 보며 직접 입력해 주세요.'
+    : d.model ? `읽은 비용 ${d.cost_usd != null ? '약 $' + d.cost_usd : '확인 안 됨'}. 사진과 꼭 비교해 주세요.` : '누를 때마다 비용이 들어요.';
+  rqEl('check').innerHTML = '';
+  requestChanged();
+}
+
+async function readRequest() {
+  if (!_rq) return;
+  const id = _rq.id;
+  if ((rqEl('ingredients').value.trim() || _rq.draft) && !confirm('지금 적힌 내용을 새로 읽은 내용으로 바꿀까요?')) return;
+  rqEl('read').disabled = true; rqEl('read').textContent = '읽는 중...';
+  try {
+    const r = await fetch(`${API}/admin/requests/${id}/read`, { method: 'POST' });
+    if (!_rq || _rq.id !== id) { if (r.ok) loadRequests(); return; }
+    if (!r.ok) toast(await errText(r, '읽기 실패'), 'red');
+    else { const x = await r.json(); Object.assign(_rq, { draft: x.draft, photos: x.photos }); fillRequest(_rq); return; }
+  } catch { toast('오류 발생', 'red'); }
+  if (_rq) { rqEl('read').disabled = false; rqEl('read').textContent = '✨ 사진 읽기'; }
+}
+
+async function addRequestPhotos(input) {
+  const fd = new FormData();
+  [...input.files].forEach(f => fd.append('labels', f));
+  input.value = '';
+  try {
+    const r = await fetch(`${API}/admin/requests/${_rq.id}/photos`, { method: 'POST', body: fd });
+    if (!r.ok) { toast(await errText(r, '올리기 실패'), 'red'); return; }
+    _rq.photos = (await r.json()).photos;
+    const typed = requestBody();
+    fillRequest(_rq);                                      // 적어 둔 내용은 그대로 두고 사진만 새로 보인다
+    ['name', 'size', 'brand', 'species', 'category', 'age', 'ingredients', 'nutrition'].forEach(k => { rqEl(k).value = typed[k]; });
+    fillRequestSubs(typed.sub_category);
+    toast('사진을 추가했어요');
+  } catch { toast('오류 발생', 'red'); }
+}
+
+function requestBody() {
+  const v = k => rqEl(k).value.trim();
+  return { name: v('name'), size: v('size'), brand: v('brand'), species: v('species'), category: v('category'), sub_category: v('sub'), age: v('age'),
+           ingredients: v('ingredients'), nutrition: v('nutrition'), use_front_photo: rqEl('photo').checked, raw_product_id: _rqRawId };
+}
+
+function requestChanged() { clearTimeout(_rqTimer); _rqTimer = setTimeout(checkRequest, 500); }
+
+async function checkRequest() {
+  const b = requestBody(), seq = ++_rqSeq;
+  if (!_rq || (!b.name && !b.ingredients)) { rqEl('check').innerHTML = ''; return; }
+  try {
+    const r = await fetch(`${API}/admin/requests/check`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ name: b.name, ingredients: b.ingredients, nutrition: b.nutrition, species: b.species || 'both' }) });
+    if (seq !== _rqSeq || !r.ok) return;
+    const d = await r.json(), v = d.verdict, L = d.label;
+    if (seq !== _rqSeq) return;
+    _rqRaw = d.raw;
+    const box = (t, h) => `<div style="border:1px solid #EBF2EE;border-radius:10px;padding:8px 10px;margin-bottom:8px"><strong>${t}</strong>${h}</div>`;
+    let html = '';
+    if (b.ingredients) html += box(`읽은 원재료 ${L.rows.filter(x => !x.group).length}개`, `${L.unlinked ? ` · <span style="color:#B7791F">사전에 없는 것 ${L.unlinked}개: ${L.rows.filter(x => x.linked === false).map(x => esc(x.name)).slice(0, 8).join(', ')}</span>` : ''}
+      ${L.warnings.map(w => `<div style="color:#B7791F">⚠️ ${esc(w)}</div>`).join('')}
+      ${v ? `<div>알레르기 차단: <strong style="color:#D94F3D">${v.blocks.map(esc).join(', ') || '없음'}</strong>${v.warnings.length ? ` · 주의: ${v.warnings.map(esc).join(', ')}` : ''}</div>${v.toxic.length ? `<div style="color:#D94F3D">☠️ 위험 성분: ${v.toxic.map(esc).join(', ')}</div>` : ''}` : ''}`);
+    if (d.foods.length) html += box('이미 있는 비슷한 상품', d.foods.map(f => `<div style="border-top:1px solid #EBF2EE;margin-top:6px;padding-top:6px">
+        <a href="#" onclick="openFoodDetail(${jsArg(f.food_id)});return false" style="color:#1A1F1C">${esc(f.name)}</a> ${f.same_name ? '<span class="badge badge-amber">이름 같음</span>' : ''}
+        <span style="color:#6B7570">${!f.known ? '원재료 비교 안 됨' : f.only_new.length + f.only_old.length === 0 ? '원재료 같음' : `원재료 ${f.only_new.length + f.only_old.length}개 다름`}</span><br>
+        <button class="btn-sm btn-outline" onclick="approveRequest('existing',${jsArg(f.food_id)})">이 상품이에요</button>
+        <button class="btn-sm btn-outline" onclick="approveRequest('size',${jsArg(f.food_id)})">이 상품의 다른 용량이에요</button></div>`).join(''));
+    if (d.raw.length) html += box('예전에 모아 둔 자료', d.raw.map((x, i) => `<div style="border-top:1px solid #EBF2EE;margin-top:6px;padding-top:6px">${esc(x.name)}
+        <button class="btn-sm btn-outline" onclick="useRequestRaw(${i})">원재료 가져오기</button><div style="color:#6B7570">${esc(x.ingredients.slice(0, 120))}…</div></div>`).join(''));
+    rqEl('check').innerHTML = html;
+  } catch {}
+}
+
+function useRequestRaw(i) {
+  const x = _rqRaw[i];
+  if (!x || (rqEl('ingredients').value.trim() && !confirm('지금 적힌 원재료를 예전 자료로 바꿀까요?\n라벨 사진이 있으면 사진이 더 정확해요.'))) return;
+  rqEl('ingredients').value = x.ingredients;
+  if (x.nutrition) rqEl('nutrition').value = x.nutrition;
+  _rqRawId = x.product_id;
+  requestChanged();
+}
+
+async function approveRequest(action, foodId = null) {
+  if (!_rq) return;
+  const id = _rq.id, body = { ...requestBody(), action, food_id: foodId };
+  if (action === 'size' && !body.size) { toast('용량을 적어 주세요', 'red'); rqEl('size').focus(); return; }
+  if (action === 'new' && !body.ingredients && !confirm('원재료 없이 등록할까요? 앱에는 정보 부족으로 나와요.')) return;
+  const send = force => fetch(`${API}/admin/requests/${id}/approve`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ ...body, force }) });
+  rqEl('approve').disabled = true;
+  try {
+    let r = await send(false);
+    if (r.status === 409) {
+      const d = (await r.clone().json().catch(() => ({}))).detail;
+      if (d?.diff) {
+        if (!confirm(`라벨이 달라요. 연결하면 앱에는 기존 상품의 원재료가 나와요.\n\n${d.diff.join('\n')}\n\n같은 제품이 확실할 때만 연결해 주세요. 연결할까요?`)) return;
+        r = await send(true);
+      }
+    }
+    if (!r.ok) { toast(await errText(r, '저장 실패'), 'red'); return; }
+    toast(action === 'new' ? '상품을 등록했어요 ✓' : '기존 상품에 연결했어요 ✓');
+    closeRequest(); loadRequests(); loadDashboard();
+  } catch { toast('오류 발생', 'red'); }
+  finally { rqEl('approve').disabled = false; }
+}
+
+async function rejectRequest() {
+  const reason = (prompt('요청한 회원에게 보일 이유를 적어 주세요', '사진에서 원재료를 읽을 수 없어요. 라벨을 가까이서 다시 찍어 주세요.') || '').trim();
+  if (!reason || !_rq) return;
+  try {
+    const r = await fetch(`${API}/admin/requests/${_rq.id}/reject`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ reason }) });
+    if (!r.ok) { toast(await errText(r, '반려 실패'), 'red'); return; }
+    toast('반려했어요'); closeRequest(); loadRequests();
+  } catch { toast('오류 발생', 'red'); }
+}
+
 // ── 용량·바코드 ───────────────────────────────────────────────
 function renderSizes(f) {
   const el = document.getElementById('fd-sizes');
