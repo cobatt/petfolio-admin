@@ -1376,7 +1376,7 @@ function renderFoodsPage() {
           </div>
           <div>
             <div class="food-brand">${esc(f.brand||'')}</div>
-            <div class="food-name">${esc(f.name||'')}${f.is_pack ? ' <span class="badge badge-amber" title="앱에서는 맛별 상품으로 나와요">여러 맛 묶음</span>' : ''}</div>
+            <div class="food-name">${esc(f.name||'')}${f.is_pack ? ' <span class="badge badge-amber" title="앱에서는 맛별 상품으로 나와요">여러 맛 묶음</span>' : ''}${f.is_size_variant ? ' <span class="badge badge-gray" title="앱에서는 대표 상품으로 나와요">다른 용량</span>' : ''}</div>
           </div>
         </div>
       </td>
@@ -2096,6 +2096,8 @@ setInterval(loadDashboard, 60000);
 
     <div id="fd-flavors" style="display:none;font-size:12px;background:#FAF6EE;border:1px solid #E5DDD0;border-radius:10px;padding:10px 12px;margin-bottom:12px;line-height:1.9"></div>
 
+    <div id="fd-sizes" style="font-size:12px;border:1px solid #E5DDD0;border-radius:10px;padding:10px 12px;margin-bottom:12px"></div>
+
     <!-- 상품 이미지 -->
     <div style="text-align:center;margin-bottom:16px">
       <img id="fd-image" src="" style="height:160px;object-fit:contain;border-radius:12px;background:#EBF2EE;display:none">
@@ -2589,6 +2591,7 @@ async function openFoodDetail(foodId) {
     if (_rawEl) { _rawEl.textContent = f.ingredients || '(없음)'; _rawEl.style.display = 'none'; }
     if (_rawToggle) _rawToggle.textContent = '▶ 원문 텍스트 보기';
     renderFlavorLinks(f);
+    renderSizes(f);
     // food_ingredients 는 새 admin endpoint 에서 group 정보까지 함께 로드
     await loadFdIngredients(foodId);
     renderFdIngTagsReadonly();
@@ -2612,6 +2615,87 @@ async function openFoodDetail(foodId) {
     if (allBrands.length === 0) loadBrands();
   } catch { toast('상품 정보를 불러올 수 없어요', 'red'); }
 }
+// ── 용량·바코드 ───────────────────────────────────────────────
+function renderSizes(f) {
+  const el = document.getElementById('fd-sizes');
+  if (f.size_of) {
+    el.innerHTML = `📏 <a href="#" onclick="openFoodDetail(${jsArg(f.size_of.food_id)});return false" style="color:#1A1F1C"><strong>${esc(f.size_of.name)}</strong></a>의 <strong>${esc(f.size_of.size)}</strong> 용량이에요. 앱에서는 위 상품으로 나와요. 바코드와 용량은 위 상품에서 관리해요.`;
+    return;
+  }
+  const row = s => `<div style="display:flex;gap:8px;align-items:center;padding:3px 0">
+      <strong style="min-width:90px">${s.size ? esc(s.size) : '<span style="color:#B7791F">용량 미지정</span>'}</strong>
+      <span style="flex:1">${s.barcodes.map(b => `<span class="barcode-mono">${esc(b)}</span>${s.size ? '' : ` <a href="#" onclick="document.getElementById('sz-code').value=${jsArg(b)};document.getElementById('sz-size').focus();return false">용량 적기</a>`}`).join(' ') || '<span style="color:#9CA8A1">바코드 없음</span>'}
+        ${s.variant_id ? `<a href="#" onclick="openFoodDetail(${jsArg(s.variant_id)});return false" style="color:#6B7570;margin-left:6px">${esc(s.variant_name)}</a>` : ''}</span>
+      ${s.id && (s.variant_id || s.barcodes.length) ? `<button class="btn-sm btn-outline" onclick="removeSize(${jsArg(f.id)},${jsArg(s.id)},${s.variant_id ? 'true' : 'false'})">${s.variant_id ? '연결 풀기' : '빼기'}</button>` : ''}
+    </div>`;
+  el.innerHTML = `<div style="margin-bottom:4px">📏 <strong>용량·바코드</strong> <span style="color:#6B7570">— 어느 바코드를 찍어도 이 상품이 나와요</span></div>
+    ${(f.sizes || []).map(row).join('')}
+    <div style="display:flex;gap:6px;margin-top:6px;align-items:center">
+      <input class="modal-input" id="sz-size" placeholder="용량 (예: 200ml)" maxlength="40" style="margin:0;width:140px">
+      <input class="modal-input" id="sz-code" placeholder="바코드 (8~14자리)" maxlength="14" style="margin:0;width:180px;font-family:'Courier New',monospace" onkeydown="if(event.key==='Enter')addSize(${jsArg(f.id)})">
+      <button class="btn-sm btn-green" onclick="addSize(${jsArg(f.id)})">추가</button>
+      <button class="btn-sm btn-outline" onclick="suggestSizes(${jsArg(f.id)})">따로 등록된 용량 찾기</button>
+    </div>
+    <div id="sz-found" style="margin-top:6px"></div>`;
+}
+
+async function sizeSaved(foodId, msg) {
+  toast(msg);
+  await openFoodDetail(foodId);
+  loadFoods(foodsPage);
+}
+
+async function addSize(foodId) {
+  const size = document.getElementById('sz-size').value.trim(), barcode = document.getElementById('sz-code').value.trim();
+  if (!size) { toast('용량을 적어 주세요', 'red'); return; }
+  try {
+    const r = await fetch(`${API}/admin/foods/${foodId}/sizes`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ size, barcode }) });
+    if (!r.ok) { toast(await errText(r, '추가 실패'), 'red'); return; }
+    await sizeSaved(foodId, '용량을 추가했어요 ✓');
+  } catch { toast('오류 발생', 'red'); }
+}
+
+async function removeSize(foodId, sizeId, linked) {
+  if (!confirm(linked ? '연결을 풀까요?\n그 상품이 다시 앱에 따로 나와요.' : '이 용량과 바코드 연결을 뺄까요?')) return;
+  try {
+    const r = await fetch(`${API}/admin/foods/${foodId}/sizes/${sizeId}`, { method: 'DELETE' });
+    if (!r.ok) { toast(await errText(r, '실패'), 'red'); return; }
+    await sizeSaved(foodId, linked ? '연결을 풀었어요' : '용량을 뺐어요');
+  } catch { toast('오류 발생', 'red'); }
+}
+
+async function suggestSizes(foodId) {
+  const el = document.getElementById('sz-found');
+  el.textContent = '찾는 중...';
+  try {
+    const r = await fetch(`${API}/admin/foods/${foodId}/sizes/suggest`);
+    if (!r.ok) { el.textContent = ''; toast(await errText(r, '불러오기 실패'), 'red'); return; }
+    const items = (await r.json()).items;
+    el.innerHTML = items.map(x => `<div style="border-top:1px solid #EBF2EE;padding:6px 0;display:flex;gap:8px;align-items:flex-start">
+        <div style="flex:1">${esc(x.name)}${x.diff.length ? `<div style="color:#B7791F;line-height:1.6">${x.diff.map(esc).join('<br>')}</div>` : ' <span class="badge badge-green">라벨 같음</span>'}</div>
+        <button class="btn-sm ${x.diff.length ? 'btn-outline' : 'btn-green'}" onclick="linkSize(${jsArg(foodId)},${jsArg(x.food_id)},${jsArg(x.size || '')})">이 상품의 용량으로 잇기</button>
+      </div>`).join('') || '<span style="color:#9CA8A1">이름이 같은 다른 용량 상품이 없어요</span>';
+  } catch { el.textContent = ''; toast('오류 발생', 'red'); }
+}
+
+async function linkSize(foodId, variantId, size) {
+  if (!size) size = (prompt('그 상품의 용량을 적어 주세요 (예: 200ml)') || '').trim();
+  if (!size) return;
+  const send = force => fetch(`${API}/admin/foods/${foodId}/sizes`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ size, variant_id: variantId, force }) });
+  try {
+    let r = await send(false);
+    if (r.status === 409) {
+      const d = (await r.clone().json().catch(() => ({}))).detail;
+      if (d?.diff) {
+        if (!confirm(`라벨이 달라요. 이으면 앱에는 이 상품의 원재료만 나와요.\n\n${d.diff.join('\n')}\n\n같은 제품이 확실할 때만 이어 주세요. 이을까요?`)) return;
+        r = await send(true);
+      }
+    }
+    if (!r.ok) { toast(await errText(r, '잇기 실패'), 'red'); return; }
+    await sizeSaved(foodId, '한 상품으로 이었어요 ✓');
+  } catch { toast('오류 발생', 'red'); }
+}
+
 // ── 여러 맛 묶음 ──────────────────────────────────────────────
 let _flavorPackId = null;
 
