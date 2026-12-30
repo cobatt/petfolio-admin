@@ -1252,7 +1252,7 @@ async function loadDashboard() {
     // 브랜드 stats (allBrands가 로드됐으면 즉시, 아니면 별도 fetch)
     const brandsForDash = allBrands.length ? allBrands : await fetch(`${API}/brands`).then(r => r.json()).catch(() => []);
     if (!allBrands.length) { allBrands = brandsForDash; brandSeqMap = buildSeqMap(allBrands); }
-    const foodsForDash = allFoods.length ? allFoods : await fetch(`${API}/foods?limit=99999`).then(r => r.json().then(d => d.items || d)).catch(() => []);
+    const foodsForDash = allFoods.length ? allFoods : await fetch(`${API}/foods?limit=99999&include_packs=true`).then(r => r.json().then(d => d.items || d)).catch(() => []);
     if (!allFoods.length) { allFoods = foodsForDash; foodSeqMap = buildSeqMap(allFoods); }
     const bTotal = brandsForDash.length;
     const bLogo = brandsForDash.filter(b => b.logo_url).length;
@@ -1299,7 +1299,7 @@ async function loadFoods(page = 1) {
   const species = document.getElementById('foods-species')?.value || '';
   const brand = document.getElementById('foods-brand')?.value || '';
   const missing = document.getElementById('foods-missing')?.value || '';
-  const params = new URLSearchParams({ limit: foodsPerPage, offset: (foodsPage - 1) * foodsPerPage });
+  const params = new URLSearchParams({ limit: foodsPerPage, offset: (foodsPage - 1) * foodsPerPage, include_packs: true });
   if (q) params.set('q', q);
   if (ingQ) { params.set('ingredient', ingQ); params.set('ingredient_mode', ingMode); }
   if (cat) params.set('category', cat);
@@ -1376,7 +1376,7 @@ function renderFoodsPage() {
           </div>
           <div>
             <div class="food-brand">${esc(f.brand||'')}</div>
-            <div class="food-name">${esc(f.name||'')}</div>
+            <div class="food-name">${esc(f.name||'')}${f.is_pack ? ' <span class="badge badge-amber" title="앱에서는 맛별 상품으로 나와요">여러 맛 묶음</span>' : ''}</div>
           </div>
         </div>
       </td>
@@ -1462,7 +1462,7 @@ function filterMatched() {
 // ── 미매칭 목록 ───────────────────────────────────────────────
 async function loadUnmatchedFoods() {
   try {
-    const r = await fetch(`${API}/foods?missing=no_barcode&limit=99999`);
+    const r = await fetch(`${API}/foods?missing=no_barcode&limit=99999&include_packs=true`);
     if (!r.ok) return;
     unmatchedFoods = (await r.json()).items || [];
     document.getElementById('unmatched-count').textContent = unmatchedFoods.length + '개';
@@ -1563,7 +1563,7 @@ async function searchModalFoods() {
   const q = document.getElementById('modal-search-input').value.trim();
   if (q.length < 2) { document.getElementById('modal-results').innerHTML = ''; return; }
   try {
-    const r = await fetch(`${API}/foods?q=${encodeURIComponent(q)}&limit=5`);
+    const r = await fetch(`${API}/foods?q=${encodeURIComponent(q)}&limit=5&include_packs=true`);
     if (!r.ok) return;
     const foods = (await r.json()).items || [];
     const el = document.getElementById('modal-results');
@@ -2062,6 +2062,24 @@ setInterval(loadDashboard, 60000);
   </div>
 </div>
 
+<!-- ── 맛별로 나누기 모달 ── -->
+<div class="modal-overlay" id="flavor-modal" style="z-index:1100">
+  <div class="modal" style="width:min(900px,94vw)">
+    <div class="modal-title">🍱 맛별로 나누기</div>
+    <div id="fv-food" style="font-size:12px;color:#6B7570;margin-bottom:6px"></div>
+    <div style="font-size:12px;color:#6B7570;margin-bottom:10px;line-height:1.6">
+      여러 맛이 함께 든 상품을 맛별 상품으로 나눠요. 이미 단품으로 등록된 맛은 <strong>기존 상품과 연결</strong>하고, 없으면 새로 만들어요.
+      나누고 나면 앱 검색과 비교에는 맛별 상품만 나와요.
+    </div>
+    <div id="fv-rows" style="display:flex;flex-direction:column;gap:10px;max-height:52vh;overflow-y:auto"></div>
+    <button class="btn-sm btn-outline" style="margin-top:8px" onclick="addFlavorRow()">+ 맛 추가</button>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeFlavorModal()">취소</button>
+      <button class="btn btn-green" id="fv-save" onclick="saveFlavors()">나누기</button>
+    </div>
+  </div>
+</div>
+
 <!-- ── 상품 상세 모달 ── -->
 <div class="modal-overlay" id="food-detail-modal">
   <div class="modal" style="width:min(960px,94vw)">
@@ -2069,11 +2087,14 @@ setInterval(loadDashboard, 60000);
       <div class="modal-title" style="margin:0" id="fd-title">상품 상세</div>
       <div style="display:flex;gap:8px">
         <button class="btn btn-green" onclick="openLabelModal()">📋 라벨 붙여넣기</button>
+        <button class="btn btn-outline" onclick="openFlavorModal()">🍱 맛별로 나누기</button>
         <button class="btn btn-outline" id="fd-edit-btn" onclick="toggleFoodEdit()">편집</button>
         <button class="btn btn-outline" style="color:#D94F3D;border-color:#D94F3D" onclick="confirmDeleteFood()">삭제</button>
         <button class="btn btn-outline" onclick="closeFoodDetailModal()">닫기</button>
       </div>
     </div>
+
+    <div id="fd-flavors" style="display:none;font-size:12px;background:#FAF6EE;border:1px solid #E5DDD0;border-radius:10px;padding:10px 12px;margin-bottom:12px;line-height:1.9"></div>
 
     <!-- 상품 이미지 -->
     <div style="text-align:center;margin-bottom:16px">
@@ -2567,6 +2588,7 @@ async function openFoodDetail(foodId) {
     const _rawToggle = document.getElementById('fd-ing-raw-toggle');
     if (_rawEl) { _rawEl.textContent = f.ingredients || '(없음)'; _rawEl.style.display = 'none'; }
     if (_rawToggle) _rawToggle.textContent = '▶ 원문 텍스트 보기';
+    renderFlavorLinks(f);
     // food_ingredients 는 새 admin endpoint 에서 group 정보까지 함께 로드
     await loadFdIngredients(foodId);
     renderFdIngTagsReadonly();
@@ -2590,6 +2612,113 @@ async function openFoodDetail(foodId) {
     if (allBrands.length === 0) loadBrands();
   } catch { toast('상품 정보를 불러올 수 없어요', 'red'); }
 }
+// ── 여러 맛 묶음 ──────────────────────────────────────────────
+let _flavorPackId = null;
+
+function renderFlavorLinks(f) {
+  const el = document.getElementById('fd-flavors');
+  const link = x => `<span style="display:inline-block;background:white;border:1px solid #E5DDD0;border-radius:12px;padding:0 8px;margin:0 3px"><a href="#" onclick="openFoodDetail(${jsArg(x.food_id)});return false" style="color:#1A1F1C">${esc(x.name)}</a>`;
+  let html = '';
+  if (f.flavors) html += `🍱 <strong>여러 맛 묶음</strong> — 앱에는 아래 맛별 상품이 나와요.<br>`
+    + f.flavors.map(x => `${link(x)} <span onclick="unlinkFlavor(${jsArg(f.id)},${jsArg(x.food_id)},${jsArg(x.flavor)})" title="연결 풀기" style="cursor:pointer;color:#C2C9C5">×</span></span>`).join('');
+  if (f.packs) html += `${html ? '<br>' : ''}🍱 이 맛이 들어 있는 묶음: ` + f.packs.map(x => `${link(x)}</span>`).join('');
+  el.innerHTML = html;
+  el.style.display = html ? 'block' : 'none';
+}
+
+async function unlinkFlavor(packId, foodId, flavor) {
+  if (!confirm(`'${flavor}' 연결을 풀까요?\n상품은 지워지지 않아요. 모두 풀면 묶음 상품이 다시 앱에 나와요.`)) return;
+  try {
+    const r = await fetch(`${API}/admin/foods/${packId}/flavors/${foodId}`, { method: 'DELETE' });
+    if (!r.ok) { toast(await errText(r, '연결 풀기 실패'), 'red'); return; }
+    toast('연결을 풀었어요');
+    openFoodDetail(packId); loadFoods(foodsPage);
+  } catch { toast('오류 발생', 'red'); }
+}
+
+async function openFlavorModal() {
+  if (!currentFoodId) return;
+  _flavorPackId = currentFoodId;
+  document.getElementById('fv-food').textContent = document.getElementById('fd-name').value;
+  document.getElementById('fv-rows').innerHTML = '';
+  try {
+    const r = await fetch(`${API}/admin/foods/${_flavorPackId}/flavors/suggest`);
+    if (!r.ok) { toast(await errText(r, '불러오기 실패'), 'red'); return; }
+    const d = await r.json();
+    d.flavors.forEach(addFlavorRow);
+    if (!d.flavors.length) { addFlavorRow(); addFlavorRow(); }
+    document.getElementById('flavor-modal').classList.add('open');
+  } catch { toast('오류 발생', 'red'); }
+}
+function closeFlavorModal() {
+  document.getElementById('flavor-modal').classList.remove('open');
+  _flavorPackId = null;
+}
+
+function addFlavorRow(x = {}) {
+  const row = document.createElement('div');
+  row.className = 'fv-row';
+  row.style.cssText = 'border:1px solid #EBF2EE;border-radius:10px;padding:10px;background:#FAFAF7';
+  const cands = x.candidates || [];
+  row.innerHTML = `
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px">
+      <input class="modal-input fv-flavor" placeholder="맛 (예: 참치)" style="margin:0;width:150px" value="${esc(x.flavor)}">
+      <select class="modal-input fv-mode" style="margin:0;flex:1">
+        ${cands.map(c => `<option value="${esc(c.food_id)}">기존 상품과 연결: ${esc(c.name)} (원재료 ${c.match}% 같음)</option>`).join('')}
+        <option value="new">새 상품으로 만들기</option>
+      </select>
+      <input class="modal-input fv-search" placeholder="기존 상품 검색..." style="margin:0;width:180px">
+      <button class="btn-sm btn-red" title="빼기">✕</button>
+    </div>
+    <div class="fv-new">
+      <input class="modal-input fv-name" placeholder="새 상품 이름" style="margin:0 0 6px" value="${esc(x.flavor ? document.getElementById('fd-name').value + ' - ' + x.flavor : '')}">
+      <textarea class="modal-input fv-ing" rows="2" placeholder="이 맛의 원재료" style="margin:0 0 6px;resize:vertical">${esc(x.ingredients)}</textarea>
+      <input class="modal-input fv-nut" placeholder="영양 성분 (선택) 예) 조단백 10% 이상, 수분 80% 이하" style="margin:0">
+    </div>`;
+  const mode = row.querySelector('.fv-mode'), box = row.querySelector('.fv-new');
+  mode.value = cands.length && cands[0].match >= 90 ? cands[0].food_id : 'new';      // 거의 같은 것만 미리 골라 둔다
+  const sync = () => { box.style.display = mode.value === 'new' ? 'block' : 'none'; };
+  mode.onchange = sync; sync();
+  row.querySelector('.btn-red').onclick = () => row.remove();
+  let timer = null;
+  row.querySelector('.fv-search').oninput = e => {
+    clearTimeout(timer);
+    const q = e.target.value.trim();
+    if (q.length < 2) return;
+    timer = setTimeout(async () => {
+      try {
+        const r = await fetch(`${API}/foods?q=${encodeURIComponent(q)}&limit=15`);
+        const items = ((await r.json()).items || []).filter(f => f.id !== _flavorPackId);
+        mode.innerHTML = '<option value="new">새 상품으로 만들기</option>' + items.map(f => `<option value="${esc(f.id)}">기존 상품과 연결: ${esc(f.name)}</option>`).join('');
+        if (items.length) mode.value = items[0].id;
+        sync();
+      } catch {}
+    }, 300);
+  };
+  document.getElementById('fv-rows').appendChild(row);
+}
+
+async function saveFlavors() {
+  const packId = _flavorPackId;
+  const flavors = [...document.querySelectorAll('#fv-rows .fv-row')].map(r => {
+    const v = c => r.querySelector(c).value.trim(), mode = r.querySelector('.fv-mode').value;
+    return mode === 'new' ? { flavor: v('.fv-flavor'), name: v('.fv-name'), ingredients: v('.fv-ing'), nutrition: v('.fv-nut') }
+                          : { flavor: v('.fv-flavor'), food_id: mode };
+  });
+  const made = flavors.filter(f => !f.food_id).length;
+  if (!confirm(`맛 ${flavors.length}개로 나눌까요?\n기존 상품과 연결 ${flavors.length - made}개 · 새 상품 ${made}개`)) return;
+  const btn = document.getElementById('fv-save');
+  btn.disabled = true;
+  try {
+    const r = await fetch(`${API}/admin/foods/${packId}/flavors`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ flavors }) });
+    if (!r.ok) { toast(await errText(r, '나누기 실패'), 'red'); return; }
+    toast('맛별 상품으로 나눴어요 ✓');
+    closeFlavorModal();
+    openFoodDetail(packId); loadFoods(foodsPage); loadFoodsStats();
+  } catch { toast('오류 발생', 'red'); }
+  finally { btn.disabled = false; }
+}
+
 // ── 라벨 붙여넣기 ─────────────────────────────────────────────
 let _labelFoodId = null;
 let _labelPreviewed = null;   // 미리 본 글과 저장할 글이 같은지 확인용
