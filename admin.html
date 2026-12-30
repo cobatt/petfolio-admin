@@ -2009,7 +2009,7 @@ setInterval(loadDashboard, 60000);
       </div>
     </div>
     <div>
-      <div class="modal-label">원재료 (등록된 원재료만 추가 가능)</div>
+      <div class="modal-label">원재료 (비워 두면 등록한 뒤 라벨을 붙여넣을 수 있어요)</div>
       <div id="fc-ingredients-tags" style="display:flex;flex-wrap:wrap;gap:6px;min-height:36px;padding:8px;border:1px solid #EBF2EE;border-radius:10px;margin-bottom:6px;background:white"></div>
       <div style="position:relative">
         <input class="modal-input" id="fc-ingredients-input" placeholder="원재료 검색 후 선택..." oninput="filterIngredientDropdown()" onkeydown="handleIngredientTag(event)" autocomplete="off" style="margin-top:0">
@@ -2043,12 +2043,32 @@ setInterval(loadDashboard, 60000);
   </div>
 </div>
 
+<!-- ── 라벨 붙여넣기 모달 ── -->
+<div class="modal-overlay" id="label-modal" style="z-index:1100">
+  <div class="modal" style="width:min(860px,94vw)">
+    <div class="modal-title">📋 라벨 붙여넣기</div>
+    <div id="lb-food" style="font-size:12px;color:#6B7570;margin-bottom:10px"></div>
+    <div class="modal-label">원재료</div>
+    <textarea class="modal-input" id="lb-ingredients" rows="6" style="resize:vertical" placeholder="라벨이나 상세페이지의 원재료 글을 그대로 붙여넣으세요. 예) 닭고기 30%, 쌀, 혼합미네랄합제(탄산칼슘, 황산아연), 타우린" oninput="labelChanged()"></textarea>
+    <div class="modal-label">영양 성분 (선택)</div>
+    <textarea class="modal-input" id="lb-nutrition" rows="2" style="resize:vertical" placeholder="예) 조단백질 30% 이상, 조지방 12% 이상, 수분 10% 이하" oninput="labelChanged()"></textarea>
+    <div style="font-size:11px;color:#6B7570;margin-bottom:8px">비워 둔 쪽은 바뀌지 않아요. 원재료를 저장하면 지금 원재료 목록을 새 라벨로 바꿔요.</div>
+    <div id="lb-result"></div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeLabelModal()">취소</button>
+      <button class="btn btn-outline" onclick="previewLabel()">미리 보기</button>
+      <button class="btn btn-green" id="lb-save" onclick="saveLabel()" disabled>저장</button>
+    </div>
+  </div>
+</div>
+
 <!-- ── 상품 상세 모달 ── -->
 <div class="modal-overlay" id="food-detail-modal">
   <div class="modal" style="width:min(960px,94vw)">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px">
       <div class="modal-title" style="margin:0" id="fd-title">상품 상세</div>
       <div style="display:flex;gap:8px">
+        <button class="btn btn-green" onclick="openLabelModal()">📋 라벨 붙여넣기</button>
         <button class="btn btn-outline" id="fd-edit-btn" onclick="toggleFoodEdit()">편집</button>
         <button class="btn btn-outline" style="color:#D94F3D;border-color:#D94F3D" onclick="confirmDeleteFood()">삭제</button>
         <button class="btn btn-outline" onclick="closeFoodDetailModal()">닫기</button>
@@ -2487,6 +2507,10 @@ async function saveFoodCreate() {
       toast('상품이 등록됐어요 ✓');
       closeFoodCreateModal();
       loadFoods(); loadDashboard();
+      if (created?.id && !ingredientTags.length) {      // 원재료를 고르지 않았으면 라벨 붙여넣기로 이어 간다
+        await openFoodDetail(created.id);
+        openLabelModal();
+      }
     } else {
       const err = await r.json();
       toast(err.detail || '등록 실패', 'red');
@@ -2566,6 +2590,78 @@ async function openFoodDetail(foodId) {
     if (allBrands.length === 0) loadBrands();
   } catch { toast('상품 정보를 불러올 수 없어요', 'red'); }
 }
+// ── 라벨 붙여넣기 ─────────────────────────────────────────────
+let _labelFoodId = null;
+let _labelPreviewed = null;   // 미리 본 글과 저장할 글이 같은지 확인용
+const NUTRIENT_LABEL = { protein:'단백질', fat:'지방', fiber:'섬유질', moisture:'수분', ash:'조회분', calcium:'칼슘', phosphorus:'인' };
+
+function openLabelModal() {
+  if (!currentFoodId) return;
+  _labelFoodId = currentFoodId;
+  document.getElementById('lb-food').textContent = document.getElementById('fd-name').value;
+  document.getElementById('lb-ingredients').value = '';
+  document.getElementById('lb-nutrition').value = '';
+  labelChanged();
+  document.getElementById('label-modal').classList.add('open');
+  document.getElementById('lb-ingredients').focus();
+}
+function closeLabelModal() {
+  document.getElementById('label-modal').classList.remove('open');
+  _labelFoodId = null;
+}
+function labelBody() {
+  return { ingredients: document.getElementById('lb-ingredients').value.trim(), nutrition: document.getElementById('lb-nutrition').value.trim() };
+}
+function labelChanged() {
+  _labelPreviewed = null;
+  document.getElementById('lb-save').disabled = true;
+  document.getElementById('lb-result').innerHTML = '';
+}
+
+async function previewLabel() {
+  const body = labelBody();
+  if (!body.ingredients && !body.nutrition) { toast('붙여넣은 글이 없어요', 'red'); return; }
+  try {
+    const r = await fetch(`${API}/admin/labels/preview`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
+    if (!r.ok) { toast(await errText(r, '미리 보기 실패'), 'red'); return; }
+    const d = await r.json();
+    if (JSON.stringify(labelBody()) !== JSON.stringify(body)) return;   // 그 사이 글이 바뀜
+    const n = d.nutrition, ops = n.nutrient_operators || {};
+    const nut = Object.keys(NUTRIENT_LABEL).filter(k => n[k] != null).map(k => `${NUTRIENT_LABEL[k]} ${n[k]}% ${ops[k] || ''}`);
+    if (n.calories_per_100g != null) nut.push(`칼로리 ${n.calories_per_100g}kcal/100g`);
+    Object.entries(n.extra_nutrients || {}).forEach(([k, v]) => nut.push(`${k} ${v?.value ?? ''}${v?.unit ?? ''} ${v?.operator ?? ''}`));
+    const chip = x => {
+      const amount = x.pct != null ? ` ${x.pct}%` : x.amount != null ? ` ${x.amount}${x.unit || ''}` : '';
+      if (x.group) return `<span style="display:inline-block;background:#FAF6EE;color:#7A5A1D;border:1px solid #E5DDD0;border-radius:12px;padding:2px 8px;margin:2px 3px;font-size:11px;font-weight:700">🧺 ${esc(x.name)}</span>`;
+      return `<span title="${esc(x.linked ? '사전: ' + x.entity : '사전에 없음')}" style="display:inline-block;background:${x.linked ? '#EBF2EE' : '#FEF3E2'};color:${x.linked ? '#1A1F1C' : '#B45309'};border:1px ${x.in_group ? 'dashed #E5DDD0' : 'solid transparent'};border-radius:12px;padding:2px 8px;margin:2px 3px;font-size:11px">${esc(x.name)}<span style="color:#9CA8A1">${esc(amount)}</span></span>`;
+    };
+    const total = d.rows.filter(x => !x.group).length;
+    document.getElementById('lb-result').innerHTML =
+      d.warnings.map(w => `<div style="background:#FEF3E2;color:#B45309;border-radius:8px;padding:8px 12px;font-size:12px;margin-bottom:6px">⚠ ${esc(w)}</div>`).join('')
+      + (total ? `<div style="font-size:12px;font-weight:700;margin:6px 0 4px">원재료 ${total}개 · 사전 연결 ${total - d.unlinked}개${d.unlinked ? ` · <span style="color:#B45309">사전에 없음 ${d.unlinked}개</span>` : ''}</div>
+          <div style="max-height:220px;overflow-y:auto;background:#FAFAF7;border:1px solid #EBF2EE;border-radius:8px;padding:6px">${d.rows.map(chip).join('')}</div>` : '')
+      + (body.nutrition ? `<div style="font-size:12px;margin-top:8px"><strong>영양 성분</strong> ${nut.length ? esc(nut.join(' · ')) : '<span style="color:#B45309">읽은 값이 없어요</span>'}</div>` : '');
+    _labelPreviewed = JSON.stringify(body);
+    document.getElementById('lb-save').disabled = !(total || nut.length);
+  } catch { toast('오류 발생', 'red'); }
+}
+
+async function saveLabel() {
+  const body = labelBody(), foodId = _labelFoodId;
+  if (!foodId || JSON.stringify(body) !== _labelPreviewed) { toast('미리 보기를 먼저 눌러주세요', 'red'); return; }
+  const btn = document.getElementById('lb-save');
+  btn.disabled = true;
+  try {
+    const r = await fetch(`${API}/admin/foods/${foodId}/label`, { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
+    if (!r.ok) { toast(await errText(r, '저장 실패'), 'red'); btn.disabled = false; return; }
+    const d = await r.json();
+    toast(`저장됐어요 ✓ 원재료 ${d.ingredients}개${d.unlinked ? ` (사전에 없음 ${d.unlinked}개)` : ''}`);
+    closeLabelModal();
+    await openFoodDetail(foodId);
+    loadFoods(foodsPage); loadFoodsStats();
+  } catch { toast('오류 발생', 'red'); btn.disabled = false; }
+}
+
 function closeFoodDetailModal() {
   document.getElementById('food-detail-modal').classList.remove('open');
   currentFoodId = null;
